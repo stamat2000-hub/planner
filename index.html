@@ -54,6 +54,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px 120px; }
 .hidden { display: none !important; }
+/* iPhone: скрытое поле выбора фото должно оставаться «видимым» для Safari, иначе кнопка может не открыть камеру */
+.pick { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.chips { -webkit-overflow-scrolling: touch; }
 .muted { color: var(--muted); }
 
 /* шапка */
@@ -121,6 +126,23 @@ textarea.field { min-height: 90px; resize: vertical; }
 .prog { height: 12px; background: var(--line); border-radius: 6px; overflow: hidden; }
 .prog i { display: block; height: 100%; background: var(--ok); border-radius: 6px; }
 .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+/* очередь */
+.qn { display: inline-block; min-width: 26px; height: 26px; line-height: 26px; padding: 0 6px; margin-right: 8px; border-radius: 13px; background: var(--soft); color: var(--muted); font-size: 14px; font-weight: 700; text-align: center; vertical-align: 1px; }
+.card.overdue .qn { background: var(--danger-soft); color: var(--danger); }
+.qbar { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 8px; }
+.qbar .group { margin: 0; }
+.qbar .btn { min-height: 40px; padding: 6px 14px; font-size: 15px; }
+.qhint { font-size: 14px; color: var(--muted); margin: 0 0 10px; }
+.qrow { display: flex; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 6px 6px 0; margin-bottom: 8px; overflow: hidden; transition: background-color .4s; }
+.qrow.hl { background: var(--p-normal-soft); }
+.qrow .stripe { width: 6px; align-self: stretch; margin-right: 8px; flex: none; }
+.qrow .qt { flex: 1; min-width: 0; margin-right: 6px; }
+.qrow .qt b { display: block; font-size: 16px; font-weight: 600; word-wrap: break-word; }
+.qrow .meta { margin-top: 3px; }
+.qbtn { flex: none; width: 46px; height: 46px; margin-left: 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); color: var(--text); font-size: 20px; font-weight: 700; padding: 0; }
+.qbtn:disabled { opacity: .3; }
+.qbtn:active:not(:disabled) { transform: scale(.92); }
+.qsave { font-size: 13px; color: var(--muted); text-align: center; min-height: 18px; }
 .empty b { display: block; font-size: 40px; margin-bottom: 6px; }
 .more { width: 100%; min-height: 44px; border: 1px dashed var(--line); background: none; border-radius: 12px; color: var(--muted); margin-top: 4px; }
 
@@ -128,7 +150,7 @@ textarea.field { min-height: 90px; resize: vertical; }
 .fab { position: fixed; right: max(16px, calc(50% - 364px)); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 30; min-height: 58px; padding: 0 22px; border-radius: 29px; border: 0; background: var(--accent); color: var(--accent-text); font-size: 18px; font-weight: 700; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 
 /* окна */
-.sheet-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-bg { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
 .sheet { background: var(--bg); width: 100%; max-width: 640px; max-height: 94vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 0 16px calc(20px + env(safe-area-inset-bottom)); }
 @media (min-width: 700px) { .sheet-bg { align-items: center; } .sheet { border-radius: 18px; } }
 .sheet-head { position: sticky; top: 0; background: var(--bg); display: flex; align-items: center; gap: 8px; padding: 14px 0 10px; z-index: 2; }
@@ -413,7 +435,7 @@ function start() {
 }
 
 function refresh(first) {
-  if (S.busy) return Promise.resolve();
+  if (S.busy || reorderPending || reorderBusy) return Promise.resolve();
   S.busy = true;
   var rb = document.getElementById('refreshBtn');
   if (rb) rb.classList.add('spin');
@@ -472,6 +494,22 @@ function sortActive(a, b) {
   if (da !== db) return da < db ? -1 : 1;
   if (a.status !== b.status) return a.status === 'В работе' ? -1 : 1;
   return (a.created || '') < (b.created || '') ? -1 : 1;
+}
+/* Очередь работника: номер «Очередь» из таблицы (у новых задач его ещё может не быть), затем как раньше. */
+function sortQueue(a, b) {
+  var oa = a.order || 1e9, ob = b.order || 1e9;
+  if (oa !== ob) return oa - ob;
+  return sortActive(a, b);
+}
+function queueOf(worker) {
+  return S.data.tasks.filter(function (t) { return t.worker === worker && t.status !== 'Готово'; }).sort(sortQueue);
+}
+/* номер задачи в очереди её работника: {id: 1, …} */
+function queueNums() {
+  var by = {}, nums = {};
+  S.data.tasks.forEach(function (t) { if (t.status !== 'Готово') (by[t.worker] = by[t.worker] || []).push(t); });
+  Object.keys(by).forEach(function (w) { by[w].sort(sortQueue).forEach(function (t, i) { nums[t.id] = i + 1; }); });
+  return nums;
 }
 function sortDone(a, b) { return (b.doneAt || '') > (a.doneAt || '') ? 1 : -1; }
 function doneToday(t) { return t.status === 'Готово' && String(t.doneAt).slice(0, 10) === S.today; }
@@ -538,7 +576,7 @@ function renderTop() {
   ));
   var tabs = h('div', { class: 'tabs' });
   function tab(id, label, n) {
-    tabs.appendChild(h('button', { class: 'tab' + (S.view === id ? ' on' : ''), onclick: function () { S.view = id; S.doneLimit = 40; render(); window.scrollTo(0, 0); } },
+    tabs.appendChild(h('button', { class: 'tab' + (S.view === id ? ' on' : ''), onclick: function () { S.view = id; S.doneLimit = 40; S.reorder = false; flushReorder(); render(); window.scrollTo(0, 0); } },
       label, n != null ? h('span', { class: 'n', text: n }) : null));
   }
   if (isMgr()) {
@@ -564,7 +602,7 @@ function isTodayItem(t) {
   return b === 'overdue' || b === 'today' || b === 'nodate' || t.status === 'В работе';
 }
 
-function card(t) {
+function card(t, num) {
   var b = bucket(t);
   var done = t.status === 'Готово';
   var showWorker = isMgr() || t.worker !== me();
@@ -581,7 +619,7 @@ function card(t) {
   var el = h('div', { class: 'card' + (done ? ' done' : '') + (b === 'overdue' ? ' overdue' : '') },
     h('div', { class: 'stripe p-' + t.priority }),
     h('button', { class: 'body', onclick: function () { openTask(t.id); } },
-      h('div', { class: 'title', text: t.title }), meta),
+      h('div', { class: 'title' }, num ? h('span', { class: 'qn', text: num }) : null, t.title), meta),
     canTouch(t)
       ? h('button', { class: 'check', 'aria-label': done ? 'Вернуть в работу' : 'Отметить выполненной', onclick: function () { quickToggle(t); } },
           h('span', { class: 'c', html: ICON.check }), h('span', { text: done ? 'Готово' : 'Готово?' }))
@@ -613,13 +651,14 @@ function renderWorker(wrap) {
   var tasks = S.data.tasks;
   var mine = tasks.filter(function (t) { return t.worker === me(); });
   if (S.view === 'today') {
-    var list = mine.filter(isTodayItem).sort(sortActive);
+    var list = mine.filter(isTodayItem).sort(sortQueue);
     var dt = mine.filter(doneToday).sort(sortDone);
+    var nums = queueNums();
     if (list.length) {
       var od = list.filter(function (t) { return bucket(t) === 'overdue'; });
       if (od.length) wrap.appendChild(h('div', { class: 'banner', text: 'Просрочено: ' + od.length + ' — сделайте их в первую очередь' }));
-      wrap.appendChild(h('div', { class: 'group' }, 'На сегодня', h('span', { class: 'cnt', text: '· ' + list.length })));
-      list.forEach(function (t) { wrap.appendChild(card(t)); });
+      wrap.appendChild(h('div', { class: 'group' }, 'На сегодня — по очереди', h('span', { class: 'cnt', text: '· ' + list.length })));
+      list.forEach(function (t) { wrap.appendChild(card(t, nums[t.id])); });
     } else {
       wrap.appendChild(h('div', { class: 'empty' }, h('b', { text: '🎉' }), dt.length ? 'Всё на сегодня сделано!' : 'На сегодня задач нет'));
     }
@@ -632,11 +671,19 @@ function renderWorker(wrap) {
   } else if (S.view === 'team') {
     renderMgrTasks(wrap);
   } else if (S.view === 'all') {
-    groupList(wrap, mine.filter(function (t) { return t.status !== 'Готово'; }), { empty: 'Активных задач нет' });
-    var others = tasks.filter(function (t) { return t.worker !== me() && t.status !== 'Готово'; }).sort(sortActive);
+    var q = queueOf(me());
+    if (q.length) {
+      wrap.appendChild(h('div', { class: 'group' }, 'Моя очередь', h('span', { class: 'cnt', text: '· ' + q.length })));
+      wrap.appendChild(h('div', { class: 'qhint', text: 'Делайте сверху вниз. Порядок задаёт руководитель.' }));
+      q.forEach(function (t, i) { wrap.appendChild(card(t, i + 1)); });
+    } else {
+      wrap.appendChild(h('div', { class: 'empty' }, h('b', { text: '🎉' }), 'Активных задач нет'));
+    }
+    var nums2 = queueNums();
+    var others = tasks.filter(function (t) { return t.worker !== me() && t.author === me() && t.status !== 'Готово'; }).sort(sortQueue);
     if (others.length) {
       wrap.appendChild(h('div', { class: 'group' }, 'Я поручил другим', h('span', { class: 'cnt', text: '· ' + others.length })));
-      others.forEach(function (t) { wrap.appendChild(card(t)); });
+      others.forEach(function (t) { wrap.appendChild(card(t, nums2[t.id])); });
     }
   } else {
     var done = tasks.filter(function (t) { return t.status === 'Готово' && (t.worker === me() || t.author === me()); });
@@ -693,7 +740,97 @@ function renderMgrTasks(wrap) {
     if (q && (t.title + ' ' + t.details + ' ' + t.worker).toLowerCase().indexOf(q) < 0) return false;
     return true;
   });
-  groupList(wrap, list, { empty: q ? 'Ничего не найдено' : 'Задач нет', emptyIcon: q ? '🔍' : '🎉' });
+  var canReorder = isMgr() && S.fWorker !== 'Все' && S.fStatus === 'active' && !q;
+  if (!canReorder) S.reorder = false;
+  if (S.fStatus === 'done') {
+    groupList(wrap, list, { empty: 'Задач нет', emptyIcon: '📋' });
+    return;
+  }
+  var active = list.filter(function (t) { return t.status !== 'Готово'; });
+  var doneL = list.filter(function (t) { return t.status === 'Готово'; });
+  if (S.reorder) { renderReorder(wrap, S.fWorker); return; }
+  var nums = queueNums();
+  if (!active.length && !doneL.length) {
+    wrap.appendChild(h('div', { class: 'empty' }, h('b', { text: q ? '🔍' : '🎉' }), q ? 'Ничего не найдено' : 'Задач нет'));
+  }
+  if (active.length) {
+    if (S.fWorker !== 'Все') {
+      var bar = h('div', { class: 'qbar' }, h('div', { class: 'group' }, 'Очередь', h('span', { class: 'cnt', text: '· ' + active.length })));
+      if (canReorder && active.length > 1) bar.appendChild(h('button', { class: 'btn', text: '↕ Изменить очередь', onclick: function () { S.reorder = true; render(); window.scrollTo(0, 0); } }));
+      wrap.appendChild(bar);
+      active.sort(sortQueue).forEach(function (t) { wrap.appendChild(card(t, nums[t.id])); });
+    } else {
+      var by = {}, order = [];
+      active.forEach(function (t) { if (!by[t.worker]) { by[t.worker] = []; order.push(t.worker); } by[t.worker].push(t); });
+      var names = S.data.workers.map(function (w) { return w.name; });
+      order.sort(function (a, b) { var ia = names.indexOf(a), ib = names.indexOf(b); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
+      order.forEach(function (w) {
+        wrap.appendChild(h('div', { class: 'group' }, w, h('span', { class: 'cnt', text: '· ' + by[w].length })));
+        by[w].sort(sortQueue).forEach(function (t) { wrap.appendChild(card(t, nums[t.id])); });
+      });
+      if (isMgr() && S.fStatus === 'active' && !q) wrap.appendChild(h('div', { class: 'qhint', style: 'margin-top:10px', text: 'Чтобы поменять очередь, выберите работника вверху.' }));
+    }
+  }
+  if (doneL.length) groupList(wrap, doneL, {});
+}
+
+/* ===== Режим «Изменить очередь» (только руководитель) ===== */
+var reorderTimer = null, reorderPending = null, reorderBusy = false;
+function renderReorder(wrap, worker) {
+  var q = queueOf(worker);
+  var bar = h('div', { class: 'qbar' }, h('div', { class: 'group' }, 'Очередь: ' + worker),
+    h('button', { class: 'btn primary', text: '✓ Готово', onclick: function () { S.reorder = false; flushReorder(); render(); } }));
+  wrap.appendChild(bar);
+  wrap.appendChild(h('div', { class: 'qhint', text: '⤒ — сделать первой, ↑ ↓ — на одно место выше или ниже. Сохраняется само.' }));
+  function move(i, to) {
+    var ids = q.map(function (t) { return t.id; });
+    var id = ids.splice(i, 1)[0];
+    ids.splice(to, 0, id);
+    S.lastMoved = id;
+    sendReorder(worker, ids);
+  }
+  q.forEach(function (t, i) {
+    var row = h('div', { class: 'qrow' + (S.lastMoved === t.id ? ' hl' : '') },
+      h('div', { class: 'stripe p-' + t.priority }),
+      h('span', { class: 'qn', text: i + 1 }),
+      h('div', { class: 'qt' }, h('b', { text: t.title }),
+        h('div', { class: 'meta' }, dueTag(t), h('span', { class: 'tag p-' + t.priority, text: t.priority }),
+          t.status === 'В работе' ? h('span', { class: 'tag blue', text: 'В работе' }) : null)),
+      h('button', { class: 'qbtn', 'aria-label': 'Сделать первой', disabled: i === 0, text: '⤒', onclick: function () { move(i, 0); } }),
+      h('button', { class: 'qbtn', 'aria-label': 'Выше', disabled: i === 0, text: '↑', onclick: function () { move(i, i - 1); } }),
+      h('button', { class: 'qbtn', 'aria-label': 'Ниже', disabled: i === q.length - 1, text: '↓', onclick: function () { move(i, i + 1); } }));
+    wrap.appendChild(row);
+  });
+  if (!q.length) wrap.appendChild(h('div', { class: 'empty' }, h('b', { text: '🎉' }), 'Активных задач нет'));
+  wrap.appendChild(h('div', { class: 'qsave', id: 'qsave', text: reorderPending || reorderBusy ? 'Сохраняю…' : (S.reorderSaved ? 'Сохранено ✓' : '') }));
+  if (S.lastMoved) setTimeout(function () { var el = document.querySelector('.qrow.hl'); if (el) el.classList.remove('hl'); S.lastMoved = null; }, 700);
+}
+function sendReorder(worker, ids) {
+  ids.forEach(function (id, i) { var t = findTask(id); if (t) t.order = i + 1; });
+  reorderPending = { worker: worker, ids: ids };
+  S.reorderSaved = false;
+  render();
+  clearTimeout(reorderTimer);
+  reorderTimer = setTimeout(flushReorder, 900);
+}
+function flushReorder() {
+  clearTimeout(reorderTimer);
+  if (!reorderPending || reorderBusy) return;
+  var p = reorderPending;
+  reorderPending = null; reorderBusy = true;
+  call('reorder', p).then(function (d) {
+    reorderBusy = false;
+    Object.keys(d.order).forEach(function (id) { var t = findTask(id); if (t) t.order = d.order[id]; });
+    if (reorderPending) { flushReorder(); return; }
+    S.reorderSaved = true;
+    var el = document.getElementById('qsave');
+    if (el) el.textContent = 'Сохранено ✓';
+    S.lastLoad = Date.now();
+  }).catch(function (e) {
+    reorderBusy = false; reorderPending = null;
+    toast('Очередь не сохранена: ' + e.message);
+    refresh();
+  });
 }
 
 function renderSummary(wrap) {
@@ -906,7 +1043,7 @@ function openTask(id) {
       phs.appendChild(btn);
       if (fid) loadThumb(t.id, fid, btn);
     });
-    var file = h('input', { type: 'file', accept: 'image/*', class: 'hidden' });
+    var file = h('input', { type: 'file', accept: 'image/*', class: 'pick', tabindex: '-1', 'aria-hidden': 'true' });
 
     var addPh = h('button', { class: 'btn wide', style: 'margin-top:10px', text: '📷 Добавить фото', onclick: function () { file.click(); } });
     file.addEventListener('change', function () {
