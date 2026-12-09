@@ -934,7 +934,7 @@ function renderSummary(wrap) {
 }
 
 function renderWorkers(wrap) {
-  var list = S.data.workers.map(function (w) { return { name: w.name, pin: w.pin, active: w.active }; });
+  var list = S.data.workers.map(function (w) { return { name: w.name, old: w.name, pin: w.pin, active: w.active }; });
   var box = h('div', { class: 'box', style: 'margin-top:14px' });
   var rows = h('div');
   function draw() {
@@ -952,11 +952,11 @@ function renderWorkers(wrap) {
   save.addEventListener('click', function () {
     save.disabled = true; save.textContent = 'Сохраняю…';
     call('saveWorkers', { workers: list }).then(function (d) {
-      S.data.workers = d.workers; toast('Список работников сохранён'); render();
+      S.data.workers = d.workers; toast('Список работников сохранён'); render(); refresh();
     }).catch(function (e) { toast(e.message); save.disabled = false; save.textContent = 'Сохранить'; });
   });
   box.appendChild(h('h3', { text: 'Работники и PIN-коды' }));
-  box.appendChild(h('div', { class: 'muted', style: 'font-size:14px;margin-bottom:10px', text: 'PIN — от 4 до 8 цифр. Пустой PIN — вход без кода. «Отключён» — человек не сможет войти и пропадёт из списков, его задачи сохранятся.' }));
+  box.appendChild(h('div', { class: 'muted', style: 'font-size:14px;margin-bottom:10px', text: 'PIN — от 4 до 8 цифр. Пустой PIN — вход без кода. «Отключён» — человек не сможет войти и пропадёт из списков, его задачи сохранятся. Если исправить имя, оно поменяется и во всех его задачах.' }));
   box.appendChild(rows);
   box.appendChild(h('div', { class: 'actions' },
     h('button', { class: 'btn', text: '+ Добавить работника', onclick: function () { list.push({ name: '', pin: String(1000 + Math.floor(Math.random() * 9000)), active: true }); draw(); var inp = rows.querySelectorAll('.wk input'); if (inp.length) inp[inp.length - 2].focus(); } }),
